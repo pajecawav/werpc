@@ -248,13 +248,14 @@ Semantics:
 - A throwing procedure rejects the caller's promise with a `TRPCClientError` (and fires `onError` for subscriptions), including its tRPC error code.
 - Calling a procedure that does not exist rejects with `NOT_FOUND`.
 - Calling a namespace whose context is not open rejects with `NOT_FOUND: Namespace not found: <name>` — unless the owning context connects within a short grace window (covering SW restarts).
-- If the owning context dies mid-request, the caller gets an error; if the client port dies, the service worker aborts the server-side subscription automatically.
+- If the owning context dies mid-request, the caller gets an error; if the client port dies, the service worker aborts the server-side subscription automatically. A live subscription is the exception: it follows the owning context's successor (see [Subscriptions](#subscriptions)).
 
 ## Subscriptions
 
 Subscriptions must return an `AsyncIterable` or `Observable`. Returning a plain value throws.
 
 - The client sends `subscription.start` and retries with backoff (1s / 2s / 5s cap) until it receives an ack. This survives service worker restarts and port reconnects; duplicate starts are re-acked, not re-subscribed.
+- **A live subscription follows its owner.** An owning context can die while its subscriber lives on — a content script unloaded by a navigation, a panel closed — and the subscriber would never know: it stopped retrying at the first ack. The service worker hands the parked `subscription.start` to an owner that may take it: another owner in the same scope that is already there, or the next one that announces the namespace. The successor acks and streams from its own initial state, so a stream may restart from the beginning. A tab-scoped subscription only follows an owner of its own tab; a fan-out subscription waits for a successor instead of doubling a surviving owner's stream; a subscription that was stopped, finished or failed is never revived.
 - Calling `subscription.unsubscribe()` (or aborting the tRPC operation) sends `subscription.stop` and aborts the server-side async iterable. When the iterable finishes on its own, the client's `onComplete` fires.
 - The service worker is kept alive while any subscription is active (a `chrome.runtime.getPlatformInfo()` heartbeat every 20s); it may idle-shutdown when only queries/mutations are in flight, which is fine — queries transparently re-establish ports.
 
